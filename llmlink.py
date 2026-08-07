@@ -51,10 +51,12 @@ def _images_to_b64_pngs(image):
     return encoded
 
 
-def _post_json(url, payload, headers, timeout):
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-    req.add_header("Content-Type", "application/json")
+def _http_json(url, payload, headers, timeout):
+    """POST `payload` as JSON, or GET when `payload` is None; return parsed JSON."""
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="GET" if data is None else "POST")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     for key, value in headers.items():
         req.add_header(key, value)
     try:
@@ -75,6 +77,32 @@ def _post_json(url, payload, headers, timeout):
         raise RuntimeError(f"LLMLink: non-JSON response from {url}: {snippet}") from None
 
 
+def _auto_model_ollama(base_url, timeout):
+    data = _http_json(base_url.rstrip("/") + "/api/tags", None, {}, timeout)
+    models = data.get("models") or []
+    if not models:
+        raise RuntimeError(
+            "LLMLink: model is empty and Ollama has no models installed — "
+            "`ollama pull` one or fill in model."
+        )
+    return models[0]["name"]
+
+
+def _auto_model_openai(base_url, api_key, timeout):
+    url = base_url.rstrip("/")
+    if url.endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")]
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    data = _http_json(url + "/models", None, headers, timeout)
+    items = data.get("data") or []
+    if not items:
+        raise RuntimeError(
+            "LLMLink: model is empty and the endpoint's /models list is empty — "
+            "fill in model."
+        )
+    return items[0]["id"]
+
+
 def _chat_ollama(base_url, model, prompt, images, temperature, max_tokens, seed, timeout):
     message = {"role": "user", "content": prompt}
     if images:
@@ -90,7 +118,7 @@ def _chat_ollama(base_url, model, prompt, images, temperature, max_tokens, seed,
         },
     }
     url = base_url.rstrip("/") + "/api/chat"
-    data = _post_json(url, payload, {}, timeout)
+    data = _http_json(url, payload, {}, timeout)
     try:
         return data["message"]["content"]
     except (KeyError, TypeError):
@@ -127,7 +155,7 @@ def _chat_openai(base_url, api_key, model, prompt, images, temperature, max_toke
     url = base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url += "/chat/completions"
-    data = _post_json(url, payload, headers, timeout)
+    data = _http_json(url, payload, headers, timeout)
     try:
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
@@ -155,7 +183,7 @@ class LLMLinkChat:
                 "provider": (["ollama", "openai"], {"default": "ollama"}),
                 "base_url": ("STRING", {"default": "http://127.0.0.1:11434"}),
                 "api_key": ("STRING", {"default": ""}),
-                "model": ("STRING", {"default": "qwen2.5vl:7b"}),
+                "model": ("STRING", {"default": "", "tooltip": "留空 = 自动选用端点上的第一个可用模型 / empty = auto-pick the first model the endpoint lists"}),
                 "preset": (list(PRESETS.keys()), {"default": "natural"}),
                 "custom_prompt": ("STRING", {"multiline": True, "default": ""}),
                 "temperature": (
@@ -195,9 +223,6 @@ class LLMLinkChat:
                 "LLMLink: empty prompt and no image — nothing to send. "
                 "Pick a preset, write a custom_prompt, or connect an image."
             )
-        model = model.strip()
-        if not model:
-            raise ValueError("LLMLink: model is empty.")
         base_url = base_url.strip()
         if not base_url:
             raise ValueError("LLMLink: base_url is empty.")
@@ -205,6 +230,13 @@ class LLMLinkChat:
         key = api_key.strip() or os.environ.get("LLMLINK_API_KEY", "")
         if not key and provider == "openai":
             key = os.environ.get("OPENAI_API_KEY", "")
+
+        model = model.strip()
+        if not model:
+            if provider == "ollama":
+                model = _auto_model_ollama(base_url, timeout)
+            else:
+                model = _auto_model_openai(base_url, key, timeout)
 
         if provider == "ollama":
             text = _chat_ollama(

@@ -17,7 +17,7 @@ ComfyUI-LLMLink 插件在本仓库内实现完成并通过端到端验证:单一
 ## Decisions so far
 
 - [01 凭据与连接配置的存放方式](issues/01-credentials.md) — api_key 为节点 widget,留空时回退环境变量 `LLMLINK_API_KEY` → `OPENAI_API_KEY`;base_url 默认 Ollama 本地地址;README 警示 workflow JSON 泄漏。
-- [02 节点参数面板定稿](issues/02-param-panel.md) — model 自由文本;暴露 temperature / max_tokens / seed(control_after_generate)/ timeout;批量图片全部发送;出错抛异常炸掉工作流。
+- [02 节点参数面板定稿](issues/02-param-panel.md) — model 自由文本、可留空(自动查询端点选第一个模型,2026-08-07 修订);暴露 temperature / max_tokens / seed(control_after_generate)/ timeout;批量图片全部发送;出错抛异常炸掉工作流。
 - [03 默认反推提示词设计](issues/03-prompt-presets.md) — 预设三档 `natural`(默认)/ `tags` / `none`;custom_prompt 非空时整体覆盖预设。
 - [04 双协议多模态请求格式](issues/04-protocol-research.md) — Ollama 原生 `/api/chat` 用 `messages[].images`(裸 base64);OpenAI 用 content 数组 + `image_url` data URL;tensor [B,H,W,C] float01 → PNG → base64。
 - [05 实现插件](issues/05-implement.md) — 已实现:`llmlink.py`(节点 + 双适配器)、`__init__.py`、`pyproject.toml`、README。

@@ -22,7 +22,7 @@ git clone https://github.com/leafiy/ComfyUI-LLMLink.git
 | `provider` | `ollama`(原生 `/api/chat`)或 `openai`(任意 OpenAI 兼容 `/chat/completions`) |
 | `base_url` | 默认 `http://127.0.0.1:11434`(Ollama)。OpenAI 场景填 `https://api.openai.com/v1` 或其他兼容端点 |
 | `api_key` | 见下方安全说明;Ollama 不需要 |
-| `model` | 模型名,自由文本,如 `qwen2.5vl:7b`、`gpt-4o-mini` |
+| `model` | 模型名,自由文本,如 `qwen2.5vl:7b`、`gpt-4o-mini`。**可留空**:自动查询端点(Ollama `/api/tags`、OpenAI `/models`)并选用列表中第一个模型 |
 | `preset` | 内置提示词:`natural`(默认,自然语言反推,适合 Flux/SDXL)、`tags`(booru 标签风,适合 SD1.5)、`none` |
 | `custom_prompt` | 非空时**整体覆盖**预设 |
 | `temperature` / `max_tokens` | 常规采样参数 |
