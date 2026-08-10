@@ -7,11 +7,15 @@ No third-party imports beyond what ComfyUI core already ships
 """
 
 import base64
+import hashlib
 import io
 import json
+import logging
 import os
+import threading
 import urllib.error
 import urllib.request
+from collections import OrderedDict
 
 PRESETS = {
     "natural": (
@@ -32,6 +36,59 @@ PRESETS = {
 }
 
 _DEFAULT_TIMEOUT = 120
+
+# Same request → same answer without re-hitting the LLM. Keyed by a hash of
+# every input that shapes the reply (image pixels included); errors are never
+# cached; least recently used entry is evicted beyond the cap.
+_CACHE_MAX_ENTRIES = 100
+
+
+class _LRUCache:
+    """Thread-safe LRU mapping with a fixed capacity."""
+
+    def __init__(self, max_entries):
+        self._max_entries = max_entries
+        self._entries = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __len__(self):
+        with self._lock:
+            return len(self._entries)
+
+    def get(self, key):
+        with self._lock:
+            if key not in self._entries:
+                return None
+            self._entries.move_to_end(key)
+            return self._entries[key]
+
+    def put(self, key, value):
+        with self._lock:
+            self._entries[key] = value
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max_entries:
+                self._entries.popitem(last=False)
+
+
+_CACHE = _LRUCache(_CACHE_MAX_ENTRIES)
+
+
+def _cache_key(*parts):
+    """Stable SHA-256 digest over a flat tuple of JSON-encodable parts."""
+    payload = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _image_fingerprint(image):
+    """Hash the raw tensor bytes — cheaper than PNG-encoding just for a key."""
+    import numpy as np
+
+    arr = image.detach().cpu().numpy() if hasattr(image, "detach") else np.asarray(image)
+    arr = np.ascontiguousarray(arr)
+    digest = hashlib.sha256()
+    digest.update(repr((arr.shape, arr.dtype.str)).encode("ascii"))
+    digest.update(arr.tobytes())
+    return digest.hexdigest()
 
 
 def _images_to_b64_pngs(image):
@@ -217,8 +274,7 @@ class LLMLinkChat:
         image=None,
     ):
         prompt = custom_prompt.strip() or PRESETS[preset]
-        images = _images_to_b64_pngs(image) if image is not None else []
-        if not prompt and not images:
+        if not prompt and image is None:
             raise ValueError(
                 "LLMLink: empty prompt and no image — nothing to send. "
                 "Pick a preset, write a custom_prompt, or connect an image."
@@ -232,6 +288,21 @@ class LLMLinkChat:
             key = os.environ.get("OPENAI_API_KEY", "")
 
         model = model.strip()
+
+        # Cache check happens before any network I/O (including auto-model
+        # lookup): a repeated prompt/image never leaves the process.
+        image_fp = _image_fingerprint(image) if image is not None else ""
+        cache_key = _cache_key(
+            provider, base_url, key, model, prompt,
+            temperature, max_tokens, seed, image_fp,
+        )
+        cached = _CACHE.get(cache_key)
+        if cached is not None:
+            logging.info("[LLMLink] cache hit %s (%d/%d entries) — LLM not called",
+                         cache_key[:12], len(_CACHE), _CACHE_MAX_ENTRIES)
+            return (cached,)
+
+        images = _images_to_b64_pngs(image) if image is not None else []
         if not model:
             if provider == "ollama":
                 model = _auto_model_ollama(base_url, timeout)
@@ -246,4 +317,8 @@ class LLMLinkChat:
             text = _chat_openai(
                 base_url, key, model, prompt, images, temperature, max_tokens, seed, timeout
             )
-        return (text.strip(),)
+        text = text.strip()
+        _CACHE.put(cache_key, text)
+        logging.info("[LLMLink] cache miss %s — stored reply (%d/%d entries)",
+                     cache_key[:12], len(_CACHE), _CACHE_MAX_ENTRIES)
+        return (text,)

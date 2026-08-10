@@ -32,6 +32,8 @@ git clone https://github.com/leafiy/ComfyUI-LLMLink.git
 
 不接图片 = 纯文本对话;接图片 + 默认预设 = 图片反推提示词。请求失败(网络、HTTP 错误、响应异常)会直接报错中断工作流,不会把错误文本混进下游。
 
+内置结果缓存:节点对所有影响回复的输入(含图片像素、seed)做哈希,完全相同的请求直接复用上次的回复,不会重复发给 LLM。缓存为进程内 LRU,最多 100 条,整个 ComfyUI 进程存活期间跨任务、跨工作流共享,重启后清空;错误不缓存。每次命中/存入都会在控制台打一行 `[LLMLink] cache hit/miss …` 日志。想强制重抽,改 `seed` 即可(seed 参与哈希)。
+
 ## API key 安全
 
 **写在 `api_key` widget 里的 key 会被保存进 workflow JSON**,分享工作流前请清空。推荐做法:widget 留空,用环境变量启动 ComfyUI:
