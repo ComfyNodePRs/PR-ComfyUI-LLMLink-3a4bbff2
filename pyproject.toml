@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-llmlink"
-version = "1.0.0"
+version = "1.1.0"
 description = "A lightweight multimodal LLM node for ComfyUI: Ollama and OpenAI-compatible APIs over plain HTTP. SDK-free, zero extra dependencies."
 license = { text = "MIT" }
 dependencies = []
@@ -10,4 +10,4 @@ Repository = "https://github.com/leafiy/ComfyUI-LLMLink"
 
 [tool.comfy]
 DisplayName = "ComfyUI-LLMLink"
-PublisherId = ""
+PublisherId = "leafiy"
